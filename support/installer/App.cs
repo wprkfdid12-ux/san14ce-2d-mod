@@ -122,11 +122,13 @@ class Btn : Pane {
 class VerRow : Pane {
     public GhRelease R; public bool Open, Selected, Installed, IsNew, Compatible = true;
     public Action<VerRow> Toggle, Pick;
-    Rectangle goRect;
+    Rectangle goRect, posterRect;
+    // 포스터 주소는 claude.ai·github.com 만 엶(판 목록이 이상해도 엉뚱한 곳을 안 열게)
+    public static bool PosterOk(string u) { return !String.IsNullOrEmpty(u) && (u.StartsWith("https://claude.ai/", StringComparison.Ordinal) || u.StartsWith("https://github.com/", StringComparison.Ordinal)); }
     public VerRow() { Cursor = Cursors.Hand; Draw = (g, c) => PaintRow(g); }
     public int Need(Graphics g, int w) {
         int h = Fx.S(52);
-        if (Open) { h += Fx.S(8); foreach (var n in R.notes) { h += Fx.S(26); if (!String.IsNullOrEmpty(n.d)) h += Fx.S(20); h += Fx.S(8); } h += Fx.S(6); }
+        if (Open) { h += Fx.S(8); foreach (var n in R.notes) { h += Fx.S(26); if (!String.IsNullOrEmpty(n.d)) h += Fx.S(20); h += Fx.S(8); } if (PosterOk(R.poster)) h += Fx.S(44); h += Fx.S(6); }
         return h;
     }
     void PaintRow(Graphics g) {
@@ -138,7 +140,7 @@ class VerRow : Pane {
         Fx.TextIn(g, R.tag, Fx.F(20, true), Color.FromArgb(a, Open || Selected ? Fx.Gold : Fx.C(0xe9dcc0)), new RectangleF(Fx.S(14), 0, Fx.S(70), top));
         Fx.TextIn(g, ShortDate(R.date), Fx.F(14), Color.FromArgb(a, Fx.C(0x8a7a60)), new RectangleF(Fx.S(86), 0, Fx.S(60), top));
         // 오른쪽: 표시·단추
-        int right = w - Fx.S(12); goRect = Rectangle.Empty;
+        int right = w - Fx.S(12); goRect = Rectangle.Empty; posterRect = Rectangle.Empty;
         string badge = null; Color bc = Fx.Dim, bl = Fx.C(0x5a4e3d);
         if (Installed) { badge = "깔려 있음"; bc = Fx.Green; bl = Fx.C(0x4d7a48); }
         else if (!Compatible) { badge = "게임판 안 맞음"; }
@@ -167,11 +169,18 @@ class VerRow : Pane {
                 if (!String.IsNullOrEmpty(n.d)) { Fx.TextIn(g, n.d, Fx.F(13.5f), Fx.Dim, new RectangleF(Fx.S(34), y, w - Fx.S(48), Fx.S(20))); y += Fx.S(20); }
                 y += Fx.S(8);
             }
+            if (PosterOk(R.poster)) {   // 설치기 4: 이 판 포스터(웹 페이지) 열기 단추
+                string ps = "▶ 이 판 업데이트 포스터 보기 (웹 페이지)"; var pf = Fx.F(14f, true); var psz = Fx.Measure(g, ps, pf);
+                posterRect = new Rectangle(Fx.S(34), (int)y + Fx.S(2), Math.Min((int)psz.Width + Fx.S(28), w - Fx.S(48)), Fx.S(34));
+                Fx.Rect(g, posterRect, Fx.C(0x2a1d14), Fx.C(0xc9933f));
+                Fx.TextIn(g, ps, pf, Fx.Gold, posterRect, true);
+            }
         }
     }
     static string ShortDate(string d) { DateTime t; return DateTime.TryParse(d, out t) ? t.ToString("MM.dd") : (d ?? ""); }
     protected override void OnMouseClick(MouseEventArgs e) {
         base.OnMouseClick(e);
+        if (posterRect.Contains(e.Location)) { if (PosterOk(R.poster)) { try { Process.Start(new ProcessStartInfo(R.poster) { UseShellExecute = true }); } catch { } } return; }
         if (goRect.Contains(e.Location)) { if (Pick != null) Pick(this); return; }
         if (Toggle != null) Toggle(this);
     }

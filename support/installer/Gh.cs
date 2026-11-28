@@ -17,6 +17,7 @@ public class GhRelease {
     public string tag, date, title, game, stamp;          // stamp = 게임 실행 파일 빌드 시각(16진)
     public List<GhNote> notes;
     public string manifest, manifestSha, core, coreSha;
+    public string poster;                                 // 설치기 4: 이 판 업데이트 포스터(웹 페이지) 주소 — 없으면 단추 없음
     public long manifestSize, coreSize;
 }
 public class GhAssets { public string url, sha256; public long size; }
@@ -29,7 +30,7 @@ public static class Gh {
     public const string Page = "https://github.com/" + Repo;
     public const string Raw = "https://raw.githubusercontent.com/" + Repo + "/main/";
     public const string IpRaw = "https://raw.githubusercontent.com/wprkfdid12-ux/san14ce-integrated-patch/main/updates/index.json";
-    public const int InstallerVersion = 3;
+    public const int InstallerVersion = 4;
 
     public static string CacheRoot() {
         string b = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);

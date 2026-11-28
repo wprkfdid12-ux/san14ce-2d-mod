@@ -1,6 +1,6 @@
 {
  "format": 1,
- "installer": 3,
+ "installer": 4,
  "releases": [
   {
    "tag": "v32",
@@ -34,6 +34,7 @@
      "d": "「２Ｄ 개별」 창 「부대 표시」 탭 2번째 줄(50~250%)"
     }
    ],
+   "poster": "https://claude.ai/artifact/5JyHC5McMdVdQZhKMXTh1h",
    "manifest": "updates/v32/manifest.json",
    "manifestSha": "ee54121bc60453bd8ed11c0a620d1dab47a8f23d662118a7441901319fec3cf4",
    "manifestSize": 2025093,
