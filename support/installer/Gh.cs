@@ -58,7 +58,8 @@ public static class Gh {
         }
         return x;
     }
-    public static GhIndex FetchIndex() { return ParseIndex(GetText(Raw + "updates/index.json")); }
+    // 깃허브 raw 는 몇 분 동안 옛 사본을 줄 수 있음 → 매번 다른 꼬리표를 붙여 늘 지금 판 목록을 받음
+    public static GhIndex FetchIndex() { return ParseIndex(GetText(Raw + "updates/index.json?t=" + DateTime.UtcNow.Ticks.ToString())); }
     // 받은 저장소 ZIP 안에서 실행됐으면 그 폴더(updates/index.json 이 있는 곳). 없으면 null
     public static string LocalRepo(string exeDir) {
         try {
