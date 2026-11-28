@@ -32,6 +32,9 @@ public sealed class InstallerEngine {
     public Func<bool> Cancelled = delegate { return false; };
     public Func<string, long, string, string> FetchArchive;   // (이름, 크기, sha) → 받은 파일 경로 (깃허브 설치기)
     public bool TestMode, RequirePrevious, KeepPreviousBackup;
+    public bool AllowUnknownLoader;       // 설치기 4: 확인 안 된 DINPUT8/dxgi 로더가 있어도 사용자가 [예]를 누르면 설치(그 파일은 건드리지 않음)
+    // 확인 안 된 로더 — 설치기가 '그래도 설치할까요?' 를 물을 때 씀(아무것도 바꾸기 전에 던짐)
+    public sealed class UnknownLoaderException : IOException { public UnknownLoaderException(string m) : base(m) { } }
     public string TestLocalAppData;
     public int Threads = Math.Max(1, Math.Min(4, Environment.ProcessorCount));
     public bool NoHardLinks;              // 시험용
@@ -225,13 +228,74 @@ public sealed class InstallerEngine {
     static string DllHint(string p) {
         var parts = new List<string>();
         try { var v = FileVersionInfo.GetVersionInfo(p); foreach (var x in new[] { v.FileDescription, v.ProductName, v.CompanyName }) if (!String.IsNullOrEmpty(x) && !parts.Contains(x.Trim())) parts.Add(x.Trim()); } catch { }
-        try {
-            var b = File.ReadAllBytes(p); string a = Encoding.ASCII.GetString(b), u = Encoding.Unicode.GetString(b);
-            foreach (var src in new[] { a, u })
-                foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(src, @"[A-Za-z0-9_]{2,40}\.(?:dll|DLL|asi)"))
-                    if (parts.Count < 6 && !parts.Contains(m.Value) && !Regex1(m.Value)) parts.Add(m.Value);
-        } catch { }
+        byte[] b = null;
+        try { b = File.ReadAllBytes(p); } catch { }
+        if (b != null) {
+            try {
+                string a = Encoding.ASCII.GetString(b), u = Encoding.Unicode.GetString(b), u1 = b.Length > 1 ? Encoding.Unicode.GetString(b, 1, b.Length - 1) : "";
+                foreach (var src in new[] { a, u, u1 })
+                    foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(src, @"[A-Za-z0-9_]{2,40}\.(?:dll|DLL|asi)"))
+                        if (parts.Count < 6 && !parts.Contains(m.Value) && !Regex1(m.Value)) parts.Add(m.Value);
+                // 설치기 4: 불러오는 폴더·설정 파일 단서(scripts\*.asi, mods\, xxx.ini 같은 글자)
+                foreach (var src in new[] { a, u, u1 })
+                    foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(src, @"(?:[A-Za-z0-9_\-]{2,30}[\\/])*(?:\*|[A-Za-z0-9_\-]{2,40})\.(?:asi|ini|cfg|json|log)\b"))
+                        if (parts.Count < 9 && !parts.Contains(m.Value)) parts.Add(m.Value);
+            } catch { }
+            try { foreach (var x in PeInfo(b)) if (parts.Count < 12 && !parts.Contains(x)) parts.Add(x); } catch { }
+        }
         return parts.Count == 0 ? "" : " · " + String.Join(", ", parts);
+    }
+    // PE 머리에서 만든 날짜와 내보내는 함수 이름(흔한 dinput8/dxgi 이름은 뺌) — 모르는 로더가 무슨 모드인지 알아보는 단서
+    static readonly string[] StdExports = { "DirectInput8Create", "DllCanUnloadNow", "DllGetClassObject", "DllRegisterServer", "DllUnregisterServer", "GetdfDIJoystick",
+        "CreateDXGIFactory", "CreateDXGIFactory1", "CreateDXGIFactory2", "DXGIGetDebugInterface1", "DXGIDeclareAdapterRemovalSupport", "DXGIDumpJournal", "DXGIReportAdapterConfiguration",
+        "ApplyCompatResolutionQuirking", "CompatString", "CompatValue", "DXGID3D10CreateDevice", "DXGID3D10CreateLayeredDevice", "DXGID3D10GetLayeredDeviceSize", "DXGID3D10RegisterLayers",
+        "D3DKMTCloseAdapter", "D3DKMTDestroyAllocation", "D3DKMTDestroyContext", "D3DKMTDestroyDevice", "D3DKMTDestroySynchronizationObject", "D3DKMTQueryAdapterInfo", "D3DKMTSetDisplayPrivateDriverFormat",
+        "D3DKMTSignalSynchronizationObject", "D3DKMTUnlock", "D3DKMTWaitForSynchronizationObject", "OpenAdapter10", "OpenAdapter10_2", "SetAppCompatStringPointer" };
+    static List<string> PeInfo(byte[] b) {
+        var r = new List<string>();
+        if (b.Length < 0x200 || b[0] != (byte)'M' || b[1] != (byte)'Z') return r;
+        int pe = BitConverter.ToInt32(b, 0x3c);
+        if (pe <= 0 || pe > b.Length - 0x108 || BitConverter.ToUInt32(b, pe) != 0x4550) return r;
+        uint ts = BitConverter.ToUInt32(b, pe + 8);
+        var t = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(ts);
+        if (t.Year >= 2005 && t.Year <= 2035) r.Add("빌드 " + t.ToString("yyyy-MM-dd"));
+        int nsec = BitConverter.ToUInt16(b, pe + 6), optSize = BitConverter.ToUInt16(b, pe + 20), opt = pe + 24;
+        int magic = BitConverter.ToUInt16(b, opt), dd = opt + (magic == 0x20b ? 112 : 96);
+        if (dd + 8 > b.Length) return r;
+        uint expRva = BitConverter.ToUInt32(b, dd);
+        if (expRva == 0) return r;
+        int sec = opt + optSize;
+        Func<uint, int> off = rva => {
+            for (int i = 0; i < nsec; i++) {
+                int s = sec + i * 40; if (s + 40 > b.Length) break;
+                uint vs = BitConverter.ToUInt32(b, s + 8), va = BitConverter.ToUInt32(b, s + 12), rs = BitConverter.ToUInt32(b, s + 16), ra = BitConverter.ToUInt32(b, s + 20);
+                if (rva >= va && rva < va + Math.Max(vs, rs)) { long o = (long)ra + (rva - va); return o >= 0 && o < b.Length ? (int)o : -1; }
+            }
+            return -1;
+        };
+        int ed = off(expRva); if (ed < 0 || ed + 40 > b.Length) return r;
+        int nNames = BitConverter.ToInt32(b, ed + 24); int names = off(BitConverter.ToUInt32(b, ed + 32));
+        if (names < 0 || nNames <= 0 || nNames > 4096) return r;
+        var ex = new List<string>();
+        for (int i = 0; i < nNames && ex.Count < 4; i++) {
+            if (names + i * 4 + 4 > b.Length) break;
+            int no = off(BitConverter.ToUInt32(b, names + i * 4)); if (no < 0) continue;
+            int e = no; while (e < b.Length && e - no < 64 && b[e] != 0) e++;
+            string n = Encoding.ASCII.GetString(b, no, e - no);
+            if (n.Length > 0 && Array.IndexOf(StdExports, n) < 0) ex.Add(n);
+        }
+        r.Add("내보냄 " + nNames + "개" + (ex.Count > 0 ? "(" + String.Join("·", ex) + ")" : ""));
+        return r;
+    }
+    // 2D 를 이미 품은 다른 모드(원작자 통합본의 DINPUT8 등) — 2D 가 두 번 켜지므로 같이 못 씀
+    static readonly string[] Other2DMarks = { "San14Officers", "San14Sprite", "San14_2D" };
+    static bool Other2D(string p) {
+        var fi = new FileInfo(p);
+        if (fi.Length < 4096 || fi.Length > (64 << 20)) return false;
+        var b = File.ReadAllBytes(p);
+        foreach (var src in new[] { Encoding.ASCII.GetString(b), Encoding.Unicode.GetString(b), b.Length > 1 ? Encoding.Unicode.GetString(b, 1, b.Length - 1) : "" })
+            foreach (var m in Other2DMarks) if (src.IndexOf(m, StringComparison.Ordinal) >= 0) return true;
+        return false;
     }
     static bool Regex1(string n) { string l = n.ToLowerInvariant(); return l == "kernel32.dll" || l == "user32.dll" || l == "ntdll.dll" || l == "dinput8.dll" || l == "dxgi.dll" || l == "msvcrt.dll" || l == "advapi32.dll" || l == "shell32.dll" || l.StartsWith("api-ms-") || l.StartsWith("vcruntime") || l.StartsWith("ucrtbase") || l.StartsWith("msvcp"); }
     // ---------------- 검사 ----------------
@@ -242,8 +306,12 @@ public sealed class InstallerEngine {
             string p = Path.Combine(root, n);
             if (!File.Exists(p)) continue;
             string sh = Sha(p);
-            if (!ALLOW.Contains(sh) && !Companion(p))
-                throw new IOException(n + " 기반 모드가 있습니다. 호환성이 확인되지 않아 설치하지 않습니다. 기존 파일은 변경하지 않았습니다. (" + n + " " + sh.Substring(0, 12) + " · " + new FileInfo(p).Length + "바이트" + DllHint(p) + ")");
+            if (ALLOW.Contains(sh) || Companion(p)) continue;
+            string info = "(" + n + " " + sh.Substring(0, 12) + " · " + new FileInfo(p).Length + "바이트" + DllHint(p) + ")";
+            if (Other2D(p))
+                throw new IOException(n + " 안에 다른 2D 모드가 들어 있습니다(원작자 통합본 등). 2D 가 두 번 켜지므로 같이 쓸 수 없습니다. 그 모드를 지운 뒤 설치해 주세요. 기존 파일은 변경하지 않았습니다. " + info);
+            if (!AllowUnknownLoader)   // 설치기 4: 막지 않고 설치기가 '그래도 설치할까요?' 를 물음
+                throw new UnknownLoaderException("게임 폴더에 확인 안 된 " + n + " 이 있습니다. 순정 게임에는 없는 파일이라 다른 모드나 프로그램(예전에 지운 모드가 남긴 파일 포함)이 깐 것입니다. " + info);
         }
         string dll = Safe(root, "d3d11.dll");
         if (File.Exists(dll) || File.Exists(Path.Combine(root, "San14_2D", "San14Officers.bin"))) {

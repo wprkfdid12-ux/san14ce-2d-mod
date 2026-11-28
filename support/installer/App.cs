@@ -198,7 +198,7 @@ public sealed class SetupForm : Form {
     // 상태
     string gameRoot = "", installedRel, installedTag, ipTag, indexError, statusText = "준비", localPkg, localRepo;
     uint exeStamp; GhIndex index; VerRow selected; int progress;
-    bool busy, stop, checking = true;
+    bool busy, stop, checking = true, allowLoader;   // allowLoader: 확인 안 된 DINPUT8/dxgi 가 있어도 설치하기로 함(이번 실행 동안)
     readonly string exeDir = AppDomain.CurrentDomain.BaseDirectory;
 
     public SetupForm() {
@@ -544,13 +544,13 @@ public sealed class SetupForm : Form {
         Log("");
         Log("▶ " + (op == "install" ? (r != null ? r.tag + " 설치" : "설치") : op == "verify" ? "파일 검사" : op == "remove" ? "제거" : "중단 복구") + " 시작");
         Action<string, int> prog = (msg, v) => BeginInvoke((Action)(() => { Status(msg); progress = Math.Max(0, Math.Min(100, v)); stline.Invalidate(); }));
-        string result; bool ok = false; var eng0 = (InstallerEngine)null;
+        string result, askLoader = null; bool ok = false; var eng0 = (InstallerEngine)null;
         try {
             await Task.Run(() => {
                 string pkg = pkgDir, hash = manHash;
                 if (op == "install" && r != null) { pkg = Gh.EnsurePackage(r, prog, () => stop, localRepo); hash = r.manifestSha; }
                 if (pkg == null) { pkg = Path.Combine(Gh.CacheRoot(), "_"); Directory.CreateDirectory(pkg); hash = new string('0', 64); }
-                var eng = new InstallerEngine(pkg, hash) { KeepPreviousBackup = false };
+                var eng = new InstallerEngine(pkg, hash) { KeepPreviousBackup = false, AllowUnknownLoader = allowLoader };
                 eng0 = eng;
                 eng.Cancelled = () => stop;
                 eng.Progress = prog;
@@ -569,11 +569,19 @@ public sealed class SetupForm : Form {
             }
             progress = 100;
         } catch (OperationCanceledException) { result = "취소됨 — 바꾸기 전 상태로 되돌렸습니다."; }
+        catch (InstallerEngine.UnknownLoaderException ex) { askLoader = ex.Message; result = "작업 중단 — " + ex.Message + "\r\n기존 파일은 변경하지 않았습니다."; }
         catch (Exception ex) {
             result = "작업 중단 — " + ex.Message;
             if (op == "verify") result += "\r\n→ [다시 설치]를 누르면 깨진 파일만 새로 받아 고칩니다.";
         }
         busy = false;
+        if (askLoader != null && !allowLoader && op == "install") {   // 설치기 4: 모르는 로더는 막지 않고 묻기 — 그 파일은 그대로 둠
+            string q = askLoader + "\r\n\r\n2D 모드는 d3d11.dll 자리를 써서 이 파일과 자리가 겹치지 않고, 이 파일은 지우거나 바꾸지 않습니다.\r\n다만 이 파일이 무슨 모드인지는 확인되지 않았습니다. 같이 쓰다 이상하면 그 파일을 다른 곳으로 옮겨 보세요.\r\n\r\n그래도 설치할까요?";
+            if (MessageBox.Show(this, q, "2D 모드 — 확인 안 된 파일", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) {
+                allowLoader = true; Log("● 확인 안 된 로더가 있어도 설치하기로 함 — " + askLoader); UpdateUi();
+                await Run(op, r, pkgDir, manHash); return;
+            }
+        }
         folderFound(gameRoot);
         Status(ok ? "완료" : result.Split('\r')[0]);
         Log((ok ? "✔ " : "✖ ") + result.Replace("\r\n", "\r\n   "));
