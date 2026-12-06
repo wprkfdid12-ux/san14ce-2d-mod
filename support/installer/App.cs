@@ -317,7 +317,7 @@ public sealed class SetupForm : Form {
         var chips = new List<string>();
         chips.Add((lr != null && !String.IsNullOrEmpty(lr.game) ? lr.game : "11월 5일 업데이트판") + " 전용");
         chips.Add(ipTag != null ? "통합패치 " + ipTag + " 함께" : "통합패치 최신판 함께");
-        chips.Add("계절 맵 · AI 모드 · 기색 모드 함께");
+        chips.Add("계절 맵 · 기색 모드 함께");
         var cf = Fx.F(14);
         foreach (var c in chips) {
             var sz = Fx.Measure(g, c, cf); var rr = new Rectangle((int)cx, (int)cy, (int)sz.Width + Fx.S(22), Fx.S(30));
